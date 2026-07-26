@@ -7,6 +7,14 @@ This project runs programs from 1980s 8-bit home computing magazines live in you
 
 This initial version is a proof of concept, demonstrating only the February 1986 issue of COMPUTE! magazine.  Other issues can be added, see below.
 
+## PROGRESS
+- [x] C64 progs, one COMPUTE! issue (proof of concept)
+- [ ] CBM progs, all available COMPUTE! issues
+- [ ] Atari progs, all available COMPUTE! issues
+- [ ] Apple progs, all available COMPUTE! issues
+- [ ] CBM, Atari, Apple progs, other 8-bit magazines
+- [ ] All progs in one thumbnail gallery page
+
 ## BUILD
 Requirements:
 - Python 3
