@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>8-bit Magazines, Live</title>
+<style>
+  :root {
+    --bg: #16161c;
+    --toolbar: #22222c;
+    --accent: #7be07b;
+    --text: #d8d8e0;
+  }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+               font-family: "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+
+  #toolbar { position: fixed; top: 0; left: 0; right: 0; height: 44px; z-index: 30;
+             background: var(--toolbar); display: flex; align-items: center; gap: 10px;
+             padding: 0 14px; box-shadow: 0 1px 8px rgba(0,0,0,.5); }
+  #toolbar .title { font-weight: 600; letter-spacing: .02em; white-space: nowrap;
+                    overflow: hidden; text-overflow: ellipsis; }
+  #toolbar button, #toolbar select {
+    background: #33333f; color: var(--text); border: 1px solid #44444f; border-radius: 6px;
+    padding: 4px 10px; font-size: 14px; cursor: pointer; }
+  #toolbar button:hover { background: #3d3d4b; }
+  #pageLabel { min-width: 70px; text-align: center; font-variant-numeric: tabular-nums; }
+  #pageInput { width: 48px; background: #111; color: var(--text); border: 1px solid #44444f;
+               border-radius: 6px; padding: 4px 6px; text-align: center; }
+  .spacer { flex: 1; }
+
+  #stage { position: absolute; top: 44px; bottom: 0; left: 0; right: 0;
+           display: flex; align-items: center; justify-content: center; overflow: auto; }
+  #pageWrap { position: relative; box-shadow: 0 4px 30px rgba(0,0,0,.7); }
+  #pageImg { display: block; background: #fff; user-select: none; -webkit-user-drag: none; }
+  #overlayLayer { position: absolute; inset: 0; }
+
+  /* ▶ RUN button anchored at the start of a printed listing */
+  .run-btn { position: absolute; transform: translate(-50%, -50%);
+             background: var(--accent); color: #10241a; border: 0; border-radius: 999px;
+             font-weight: 700; font-family: inherit; padding: .45em 1em; cursor: pointer;
+             white-space: nowrap; box-shadow: 0 2px 10px rgba(0,0,0,.45);
+             animation: run-pulse 2.4s ease-in-out infinite;
+             transition: transform .15s; }
+  .run-btn:hover { transform: translate(-50%, -50%) scale(1.07); animation: none; }
+  @keyframes run-pulse {
+    0%, 100% { box-shadow: 0 2px 10px rgba(0,0,0,.45), 0 0 0 0 rgba(123,224,123,.55); }
+    50%      { box-shadow: 0 2px 10px rgba(0,0,0,.45), 0 0 0 9px rgba(123,224,123,0); }
+  }
+
+  /* In-page emulator frame that cross-fades over the listing */
+  .emu-box { position: absolute; background: #000; border-radius: 8px; overflow: hidden;
+             opacity: 0; transition: opacity 1.1s ease, top .5s ease, left .5s ease,
+                                     width .5s ease, height .5s ease;
+             box-shadow: 0 6px 40px rgba(0,0,0,.8); z-index: 20; }
+  .emu-box.visible { opacity: 1; }
+  .emu-box iframe { width: 100%; height: 100%; border: 0; display: block; }
+  .emu-controls { position: absolute; top: 6px; right: 8px; display: flex; gap: 6px;
+                  opacity: 0; transition: opacity .2s; z-index: 21; }
+  .emu-box:hover .emu-controls { opacity: 1; }
+  .emu-controls button { background: rgba(30,30,38,.85); color: var(--text); border: 1px solid #55555f;
+                         border-radius: 6px; width: 30px; height: 26px; cursor: pointer; font-size: 13px; }
+  .emu-box.maximized { position: fixed; z-index: 40; }
+
+  #dim { position: fixed; inset: 0; background: rgba(0,0,0,.75); opacity: 0;
+         pointer-events: none; transition: opacity .4s; z-index: 35; }
+  #dim.visible { opacity: 1; pointer-events: auto; }
+
+  #status { position: fixed; bottom: 10px; left: 14px; font-size: 12px; color: #8888a0; z-index: 30; }
+</style>
+</head>
+<body>
+<div id="toolbar">
+  <span class="title" id="magTitle">Loading…</span>
+  <span class="spacer"></span>
+  <button id="prevBtn" title="Previous page">◀</button>
+  <span id="pageLabel">p. —</span>
+  <input id="pageInput" title="Go to magazine page" placeholder="p.">
+  <button id="nextBtn" title="Next page">▶</button>
+  <span class="spacer"></span>
+  <select id="programJump"><option value="">Programs in this issue…</option></select>
+</div>
+
+<div id="stage"><div id="pageWrap">
+  <img id="pageImg" alt="magazine page">
+  <div id="overlayLayer"></div>
+</div></div>
+
+<div id="dim"></div>
+<div id="status"></div>
+
+<script>
+const params = new URLSearchParams(location.search);
+const DEBUG = params.get('debug') === '1';
+
+const state = {
+  manifest: null,
+  pdfPage: 1,          // 1-based scan page
+  emu: null,           // { box, iframe, program, homeRect, maximized }
+};
+
+const $ = id => document.getElementById(id);
+
+function magToPdf(magPage) { return magPage + state.manifest.pageOffset; }
+function pdfToMag(pdfPage) { return pdfPage - state.manifest.pageOffset; }
+
+function pageUrl(pdfPage) {
+  const p = state.manifest.pages;
+  return p.base + String(pdfPage).padStart(p.pad, '0') + p.ext;
+}
+
+async function boot() {
+  const magId = params.get('mag') || 'compute-069';
+  state.manifest = await (await fetch(`manifests/${magId}.json`)).json();
+  $('magTitle').textContent = state.manifest.title;
+  document.title = state.manifest.title + ' — 8-bit Magazines, Live';
+
+  for (const p of state.manifest.programs) {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    opt.textContent = `${p.title} — p. ${p.magPage}`;
+    $('programJump').appendChild(opt);
+  }
+
+  const startMag = parseInt(params.get('page'), 10);
+  state.pdfPage = isNaN(startMag) ? 1 : clampPage(magToPdf(startMag));
+  await showPage();
+}
+
+function clampPage(n) { return Math.min(Math.max(1, n), state.manifest.pages.count); }
+
+function fitPage() {
+  const img = $('pageImg');
+  if (!img.naturalWidth) return;
+  const stage = $('stage');
+  const avail = { w: stage.clientWidth - 24, h: stage.clientHeight - 24 };
+  const scale = Math.min(avail.h / img.naturalHeight, avail.w / img.naturalWidth);
+  img.style.width = Math.floor(img.naturalWidth * scale) + 'px';
+  img.style.height = Math.floor(img.naturalHeight * scale) + 'px';
+}
+
+// Resolve once the image is usable. Deliberately not img.decode(): browsers
+// never settle that promise while the tab is hidden, which would stall the
+// whole reader for anyone opening the site in a background tab.
+function imageReady(img) {
+  if (img.complete && img.naturalWidth) return Promise.resolve();
+  return new Promise(resolve => {
+    img.addEventListener('load', resolve, { once: true });
+    img.addEventListener('error', resolve, { once: true });
+  });
+}
+
+async function showPage() {
+  closeEmulator(true);
+  const img = $('pageImg');
+  img.src = pageUrl(state.pdfPage);
+  await imageReady(img);
+  fitPage();
+  updateOverlays();
+  updateToolbar();
+  // Warm the cache for the neighbours so page turns feel instant.
+  for (const d of [1, -1, 2]) {
+    const n = state.pdfPage + d;
+    if (n >= 1 && n <= state.manifest.pages.count) (new Image()).src = pageUrl(n);
+  }
+}
+
+function updateToolbar() {
+  const mag = pdfToMag(state.pdfPage);
+  $('pageLabel').textContent = mag >= 1 ? `p. ${mag}` : `pdf ${state.pdfPage}`;
+}
+
+function updateOverlays() {
+  const layer = $('overlayLayer');
+  layer.innerHTML = '';
+  const magPage = pdfToMag(state.pdfPage);
+  const img = $('pageImg');
+  const w = img.clientWidth, h = img.clientHeight;
+  for (const prog of state.manifest.programs) {
+    for (const anchor of prog.anchors) {
+      if (anchor.magPage !== magPage) continue;
+      const btn = document.createElement('button');
+      btn.className = 'run-btn';
+      btn.textContent = `▶ RUN ${prog.title}`;
+      btn.style.left = (anchor.at[0] * w) + 'px';
+      btn.style.top = (anchor.at[1] * h) + 'px';
+      btn.style.fontSize = Math.max(11, w * 0.018) + 'px';
+      btn.addEventListener('click', () => launchProgram(prog));
+      layer.appendChild(btn);
+    }
+  }
+}
+
+// --- Emulator lifecycle -----------------------------------------------------
+
+// Emulator framebuffer sizes (square pixels — run.html sets aspect "raw").
+const FRAMEBUFFER = { vice_x64: { w: 384, h: 272 }, default: { w: 384, h: 272 } };
+
+// When true, RUN opens the program maximized right away. The in-page "min"
+// screen still exists — the ⤢ button toggles back to it — it's just not the
+// starting state for now.
+const START_MAXIMIZED = true;
+
+function integerBox(core, maxW, maxH) {
+  // Size the screen so each emulated pixel covers an exact integer number of
+  // device pixels — otherwise fractional scaling (e.g. Windows 125%) renders
+  // pixels with variable widths.
+  const fb = FRAMEBUFFER[core] || FRAMEBUFFER.default;
+  const dpr = window.devicePixelRatio || 1;
+  const k = Math.max(1, Math.min(Math.floor(maxW * dpr / fb.w),
+                                 Math.floor(maxH * dpr / fb.h)));
+  return { width: fb.w * k / dpr, height: fb.h * k / dpr };
+}
+
+function snap(cssPx) {
+  // Align to the device-pixel grid so the canvas isn't composited off-grid.
+  const dpr = window.devicePixelRatio || 1;
+  return Math.round(cssPx * dpr) / dpr;
+}
+
+function emulatorHomeRect(core) {
+  // An integer-scaled screen centered on the magazine page.
+  const img = $('pageImg');
+  const w = img.clientWidth, h = img.clientHeight;
+  const box = integerBox(core, w * 0.96, h * 0.96);
+  return { left: snap((w - box.width) / 2), top: snap((h - box.height) / 2),
+           width: box.width, height: box.height };
+}
+
+function launchProgram(prog) {
+  closeEmulator(true);
+  const home = emulatorHomeRect(prog.core);
+
+  const box = document.createElement('div');
+  box.className = 'emu-box';
+  Object.assign(box.style, {
+    left: home.left + 'px', top: home.top + 'px',
+    width: home.width + 'px', height: home.height + 'px',
+  });
+
+  const iframe = document.createElement('iframe');
+  // The ?v= busts EmulatorJS's per-URL download cache when artifacts are rebuilt.
+  const gameUrl = (prog.run ? `programs/${prog.id}.zip` : prog.program) +
+                  '?v=' + (prog.v || 1);
+  iframe.src = `run.html?core=${encodeURIComponent(prog.core)}` +
+               `&url=${encodeURIComponent(gameUrl)}` +
+               `&name=${encodeURIComponent(prog.title)}` +
+               `&chrome=${START_MAXIMIZED ? 'full' : 'min'}`;
+  iframe.allow = 'autoplay; fullscreen';
+  box.appendChild(iframe);
+
+  const controls = document.createElement('div');
+  controls.className = 'emu-controls';
+  const maxBtn = document.createElement('button');
+  maxBtn.textContent = '⤢';
+  maxBtn.title = 'Maximize';
+  maxBtn.addEventListener('click', () => toggleMaximize());
+  const closeBtn = document.createElement('button');
+  closeBtn.textContent = '✕';
+  closeBtn.title = 'Back to the magazine';
+  closeBtn.addEventListener('click', () => closeEmulator());
+  controls.append(maxBtn, closeBtn);
+  box.appendChild(controls);
+
+  // Lives beside the overlay layer, not inside it — page-turn and resize
+  // rebuild the overlays, and that must not tear down a running machine.
+  $('pageWrap').appendChild(box);
+  state.emu = { box, iframe, program: prog, homeRect: home, maximized: false };
+
+  if (START_MAXIMIZED) toggleMaximize();
+
+  // Cross-fade: let the iframe attach, then fade the screen in over the listing.
+  requestAnimationFrame(() => requestAnimationFrame(() => box.classList.add('visible')));
+  setStatus(`Running ${prog.title} — click the screen, then type. ✕ returns to the magazine.`);
+}
+
+function setEmuChrome(mode) {
+  state.emu?.iframe.contentWindow?.postMessage({ type: 'chrome', mode }, '*');
+}
+
+function toggleMaximize() {
+  if (!state.emu) return;
+  const { box } = state.emu;
+  if (!state.emu.maximized) {
+    const vw = window.innerWidth, vh = window.innerHeight - 44;
+    const big = integerBox(state.emu.program.core, vw * 0.96, vh * 0.96);
+    box.classList.add('maximized');
+    Object.assign(box.style, {
+      left: snap((vw - big.width) / 2) + 'px',
+      top: snap(44 + (vh - big.height) / 2) + 'px',
+      width: big.width + 'px', height: big.height + 'px',
+    });
+    $('dim').classList.add('visible');
+    state.emu.maximized = true;
+    setEmuChrome('full');
+  } else {
+    box.classList.remove('maximized');
+    $('dim').classList.remove('visible');
+    state.emu.maximized = false;
+    repositionEmulator();
+    setEmuChrome('min');
+  }
+}
+
+function repositionEmulator() {
+  if (!state.emu) return;
+  const { box, program, maximized } = state.emu;
+  if (maximized) {
+    const vw = window.innerWidth, vh = window.innerHeight - 44;
+    const big = integerBox(program.core, vw * 0.96, vh * 0.96);
+    Object.assign(box.style, {
+      left: snap((vw - big.width) / 2) + 'px',
+      top: snap(44 + (vh - big.height) / 2) + 'px',
+      width: big.width + 'px', height: big.height + 'px',
+    });
+  } else {
+    const home = emulatorHomeRect(program.core);
+    state.emu.homeRect = home;
+    Object.assign(box.style, {
+      left: home.left + 'px', top: home.top + 'px',
+      width: home.width + 'px', height: home.height + 'px',
+    });
+  }
+}
+
+function closeEmulator(instant) {
+  if (!state.emu) return;
+  const { box } = state.emu;
+  $('dim').classList.remove('visible');
+  state.emu = null;
+  setStatus('');
+  if (instant) { box.remove(); return; }
+  box.classList.remove('visible');
+  setTimeout(() => box.remove(), 1100);
+}
+
+// --- Navigation ---------------------------------------------------------------
+
+function go(delta) { state.pdfPage = clampPage(state.pdfPage + delta); showPage(); }
+$('prevBtn').addEventListener('click', () => go(-1));
+$('nextBtn').addEventListener('click', () => go(1));
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'ArrowLeft' || e.key === 'PageUp') go(-1);
+  if (e.key === 'ArrowRight' || e.key === 'PageDown') go(1);
+  if (e.key === 'Escape' && state.emu) closeEmulator();
+});
+$('pageInput').addEventListener('change', e => {
+  const mag = parseInt(e.target.value, 10);
+  if (!isNaN(mag)) { state.pdfPage = clampPage(magToPdf(mag)); showPage(); }
+  e.target.value = '';
+});
+$('programJump').addEventListener('change', e => {
+  const prog = state.manifest.programs.find(p => p.id === e.target.value);
+  if (prog) {
+    const target = prog.anchors[0]?.magPage ?? prog.magPage;
+    state.pdfPage = clampPage(magToPdf(target));
+    showPage();
+  }
+  e.target.selectedIndex = 0;
+});
+$('dim').addEventListener('click', () => { if (state.emu?.maximized) toggleMaximize(); });
+window.addEventListener('resize', () => { fitPage(); updateOverlays(); repositionEmulator(); });
+
+function setStatus(msg) { $('status').textContent = msg; }
+
+// --- Debug: shift+click on the page logs a manifest anchor for that spot ----
+if (DEBUG) {
+  const layer = $('overlayLayer');
+  layer.style.cursor = 'crosshair';
+  layer.addEventListener('click', e => {
+    if (!e.shiftKey) return;
+    const r = layer.getBoundingClientRect();
+    const at = [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]
+      .map(v => Math.round(v * 1000) / 1000);
+    console.log(`{ "magPage": ${pdfToMag(state.pdfPage)}, "at": [${at.join(', ')}] }`);
+  });
+}
+
+boot();
+</script>
+</body>
+</html>

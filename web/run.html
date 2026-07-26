@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>8bit-mag-live emulator</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  #game { width: 100%; height: 100%; }
+  /* Embedded in the magazine page the frame is tiny, and EmulatorJS's menu bar
+     triggers on "cursor near window bottom" — which is most of a tiny frame.
+     Hide it while embedded; the reader restores it when maximized. */
+  body.chrome-min .ejs_menu_bar { display: none !important; }
+  /* Right-click is our menu-bar toggle; suppress EmulatorJS's context menu. */
+  .ejs_context_menu { display: none !important; }
+</style>
+</head>
+<body>
+<div id="game"></div>
+<script>
+  // Emulator host page: everything is driven by query params so the reader can
+  // embed any system/program as an iframe and tear it down by removing the iframe.
+  //   run.html?core=vice_x64&url=/web/programs/messagemaker64.prg&name=MessageMaker%2064
+  const q = new URLSearchParams(location.search);
+  if (q.get('ejsdebug') === '1') window.EJS_DEBUG_XX = true;
+  let baseChrome = q.get('chrome') === 'min' ? 'min' : 'full';
+  let helpOpen = false;
+  const applyChrome = () => document.body.classList.toggle('chrome-min', baseChrome === 'min' && !helpOpen);
+  applyChrome();
+  window.addEventListener('message', e => {
+    if (e.data && e.data.type === 'chrome') {
+      baseChrome = e.data.mode;
+      helpOpen = false;
+      applyChrome();
+    }
+  });
+
+  // Right-click toggles the emulator menu bar ("help"); Esc dismisses it.
+  // Registered in capture phase before EmulatorJS loads so an Esc that closes
+  // the menu never reaches the C64 (where Esc is RUN/STOP).
+  function setHelp(open) {
+    helpOpen = open;
+    applyChrome();
+    const menu = window.EJS_emulator && window.EJS_emulator.menu;
+    if (menu) open ? menu.open(true) : menu.close();
+  }
+  window.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    setHelp(!helpOpen);
+  }, true);
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && helpOpen) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setHelp(false);
+    }
+  }, true);
+  window.EJS_player = '#game';
+  window.EJS_core = q.get('core') || 'vice_x64';
+  window.EJS_gameUrl = q.get('url');
+  window.EJS_gameName = q.get('name') || 'program';
+  // Vendored EmulatorJS (stock 4.2.3 files + the cores we use) — the site is
+  // fully self-contained, no CDN at runtime. See web/vendor/emulatorjs/.
+  window.EJS_pathtodata = './vendor/emulatorjs/';
+  window.EJS_startOnLoaded = true;
+  // These are home-computer cores: type on the machine, don't emulate a gamepad.
+  // "Direct Keyboard Input" sends raw key events to the core (menu: Settings > Input Options).
+  // vice_aspect_ratio "raw" = square pixels, so an integer-scaled window (the
+  // reader sizes us to an exact device-pixel multiple of the framebuffer)
+  // renders every emulated pixel a uniform integer size. Unknown option keys
+  // are ignored by other cores.
+  window.EJS_defaultOptions = { keyboardInput: 'enabled', vice_aspect_ratio: 'raw' };
+  window.EJS_backgroundColor = '#000000';
+  window.EJS_alignStartButton = 'center';
+  window.EJS_ready = function () { parent.postMessage({ type: 'emu-ready' }, '*'); };
+  window.EJS_onGameStart = function () { parent.postMessage({ type: 'emu-started' }, '*'); };
+</script>
+<script src="./vendor/emulatorjs/loader.js"></script>
+</body>
+</html>

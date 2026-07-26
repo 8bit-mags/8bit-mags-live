@@ -1,0 +1,76 @@
+{
+  "id": "compute-069",
+  "title": "COMPUTE! Issue 69 — February 1986",
+  "pdf": "pdfs/Compute_Issue_069_1986_Feb.pdf",
+  "pages": { "count": 136, "base": "mags/compute-069/pg-", "pad": 3, "ext": ".jpg" },
+  "pageOffset": 2,
+  "programs": [
+    {
+      "id": "high-rise-64",
+      "title": "High Rise",
+      "system": "c64",
+      "core": "vice_x64",
+      "magPage": 49,
+      "anchors": [
+        { "magPage": 50, "at": [0.515, 0.623] }
+      ],
+      "run": { "disk": "src/compute/compute_1986_02-04.d64", "file": "high-rise" }
+    },
+    {
+      "id": "speedy-strings-64",
+      "title": "Speedy Strings",
+      "system": "c64",
+      "core": "vice_x64",
+      "magPage": 64,
+      "anchors": [
+        { "magPage": 65, "at": [0.165, 0.865] }
+      ],
+      "run": { "disk": "src/compute/compute_1986_02-04.d64", "file": "speedy strings" }
+    },
+    {
+      "id": "messagemaker-64",
+      "title": "MessageMaker 64",
+      "system": "c64",
+      "core": "vice_x64",
+      "magPage": 70,
+      "anchors": [
+        { "magPage": 71, "at": [0.482, 0.255] }
+      ],
+      "program": "programs/messagemaker64.prg",
+      "source": {
+        "disk": "src/compute/compute_1986_02-04.d64",
+        "file": "message maker"
+      }
+    },
+    {
+      "id": "profiler-64",
+      "title": "64 Program Profiler",
+      "system": "c64",
+      "core": "vice_x64",
+      "magPage": 72,
+      "anchors": [
+        { "magPage": 73, "at": [0.456, 0.481] }
+      ],
+      "program": "programs/profiler64.prg",
+      "source": {
+        "disk": "src/compute/compute_1986_02-04.d64",
+        "file": "profiler"
+      }
+    },
+    {
+      "id": "mlx-64",
+      "title": "MLX for Commodore 64",
+      "system": "c64",
+      "core": "vice_x64",
+      "magPage": 119,
+      "anchors": [
+        { "magPage": 119, "at": [0.186, 0.202] }
+      ],
+      "program": "programs/mlx64.prg",
+      "source": {
+        "disk": "src/compute/compute_1986_02-04.d64",
+        "file": "mlx"
+      }
+    }
+  ]
+}
