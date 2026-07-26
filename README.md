@@ -1,5 +1,5 @@
 # 8bit-mags-live
-*1980s home computing magazine programs brought back to life in your browser*
+*Run 1980s computer magazine program listings directly from magazine pages*
 
 ![cover](media/cover.png) ![prog](media/prog.png) ![run](media/run.png)
 
